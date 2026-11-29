@@ -93,17 +93,19 @@ public partial class WebImageSearchService : IWebImageSearchService
     {
         var cleanQ = termo.Trim();
         if (string.IsNullOrWhiteSpace(categoria))
-            return cleanQ;
+            return $"{cleanQ} produto";
 
         var cleanCat = categoria.Trim();
-        var singularCat = cleanCat.EndsWith("s", StringComparison.OrdinalIgnoreCase) && cleanCat.Length > 3
-            ? cleanCat[..^1]
-            : cleanCat;
+        string singularCat = cleanCat;
+        if (cleanCat.EndsWith("ões", StringComparison.OrdinalIgnoreCase) && cleanCat.Length > 4)
+            singularCat = cleanCat[..^3] + "ão";
+        else if (cleanCat.EndsWith("s", StringComparison.OrdinalIgnoreCase) && cleanCat.Length > 3)
+            singularCat = cleanCat[..^1];
 
         if (!cleanQ.Contains(singularCat, StringComparison.OrdinalIgnoreCase) &&
             !cleanQ.Contains(cleanCat, StringComparison.OrdinalIgnoreCase))
         {
-            return $"{singularCat} {cleanQ}";
+            return $"{cleanQ} {singularCat}";
         }
 
         return cleanQ;
@@ -114,7 +116,7 @@ public partial class WebImageSearchService : IWebImageSearchService
         var results = new List<WebImageResult>();
         try
         {
-            var url = $"https://www.bing.com/images/search?q={Uri.EscapeDataString(query)}&form=HDRSC2&first=1";
+            var url = $"https://www.bing.com/images/search?q={Uri.EscapeDataString(query)}&mkt=pt-BR&setLang=pt-BR&cc=BR&safeSearch=Moderate&form=HDRSC2&first=1";
             using var req = new HttpRequestMessage(HttpMethod.Get, url);
             req.Headers.UserAgent.ParseAdd(BrowserUserAgent);
             req.Headers.Accept.ParseAdd("text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8");
@@ -181,7 +183,7 @@ public partial class WebImageSearchService : IWebImageSearchService
             if (!vqdMatch.Success) return results;
 
             var vqd = vqdMatch.Groups[1].Success ? vqdMatch.Groups[1].Value : vqdMatch.Groups[2].Value;
-            var imgUrl = $"https://duckduckgo.com/i.js?l=wt-wt&o=json&q={Uri.EscapeDataString(query)}&vqd={Uri.EscapeDataString(vqd)}&f=,,,";
+            var imgUrl = $"https://duckduckgo.com/i.js?l=br-pt&kl=br-pt&o=json&q={Uri.EscapeDataString(query)}&vqd={Uri.EscapeDataString(vqd)}&f=,,,";
 
             using var imgReq = new HttpRequestMessage(HttpMethod.Get, imgUrl);
             imgReq.Headers.UserAgent.ParseAdd(BrowserUserAgent);

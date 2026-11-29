@@ -12,6 +12,7 @@ public class EmitirNotaFiscalCommand : IRequest<EmissaoFiscalResultDto>
 {
     public int? PedidoVendaId { get; set; }
     public int? EntradaMercadoriaId { get; set; }
+    public int? VendaPdvId { get; set; }
     public ModeloDocumentoFiscal Modelo { get; set; } = ModeloDocumentoFiscal.NFe;
     public TipoOperacaoFiscal TipoOperacao { get; set; } = TipoOperacaoFiscal.Saida;
     public string NaturezaOperacao { get; set; } = "VENDA DE MERCADORIAS";
@@ -61,8 +62,46 @@ public class EmitirNotaFiscalCommandHandler : IRequestHandler<EmitirNotaFiscalCo
 
     public async Task<EmissaoFiscalResultDto> Handle(EmitirNotaFiscalCommand request, CancellationToken cancellationToken)
     {
-        int empresaId = _currentEmpresaService.EmpresaId
-            ?? throw new InvalidOperationException("Empresa ativa não identificada na sessão.");
+        int? sessionEmpresaId = _currentEmpresaService.EmpresaId;
+
+        ERP.Domain.Core.Entities.Vendas.PedidoVenda? pedido = null;
+        ERP.Domain.Core.Entities.Pdv.VendaPdv? vendaPdv = null;
+
+        if (request.PedidoVendaId.HasValue && request.PedidoVendaId.Value > 0)
+        {
+            pedido = await _context.PedidosVenda.AsNoTracking()
+                .IgnoreQueryFilters()
+                .Include(p => p.Cliente)
+                    .ThenInclude(c => c!.Enderecos)
+                .Include(p => p.Itens)
+                    .ThenInclude(i => i.Produto)
+                .FirstOrDefaultAsync(p => p.Id == request.PedidoVendaId.Value && (!sessionEmpresaId.HasValue || p.EmpresaId == sessionEmpresaId.Value), cancellationToken)
+                ?? throw new KeyNotFoundException($"Pedido de Venda #{request.PedidoVendaId} não encontrado.");
+        }
+        else if (request.VendaPdvId.HasValue && request.VendaPdvId.Value > 0)
+        {
+            vendaPdv = await _context.VendasPdv.AsNoTracking()
+                .IgnoreQueryFilters()
+                .Include(v => v.Cliente)
+                    .ThenInclude(c => c!.Enderecos)
+                .Include(v => v.Itens)
+                    .ThenInclude(i => i.Produto)
+                .FirstOrDefaultAsync(v => v.Id == request.VendaPdvId.Value && (!sessionEmpresaId.HasValue || v.EmpresaId == sessionEmpresaId.Value), cancellationToken)
+                ?? throw new KeyNotFoundException($"Venda PDV #{request.VendaPdvId} não encontrada.");
+        }
+
+        int empresaId = sessionEmpresaId
+            ?? vendaPdv?.EmpresaId
+            ?? pedido?.EmpresaId
+            ?? await _context.Empresas.AsNoTracking()
+                .IgnoreQueryFilters()
+                .Where(e => e.Ativo)
+                .OrderBy(e => e.Id)
+                .Select(e => e.Id)
+                .FirstOrDefaultAsync(cancellationToken);
+
+        if (empresaId <= 0)
+            throw new InvalidOperationException("Empresa ativa não identificada na sessão.");
 
         var regime = await _context.RegimesTributarios
             .IgnoreQueryFilters()
@@ -91,15 +130,8 @@ public class EmitirNotaFiscalCommandHandler : IRequestHandler<EmitirNotaFiscalCo
         int? faturamentoId = null;
 
         // 1. Se originado de Pedido de Venda
-        if (request.PedidoVendaId.HasValue && request.PedidoVendaId.Value > 0)
+        if (pedido != null)
         {
-            var pedido = await _context.PedidosVenda.AsNoTracking()
-                .Include(p => p.Cliente)
-                    .ThenInclude(c => c!.Enderecos)
-                .Include(p => p.Itens)
-                    .ThenInclude(i => i.Produto)
-                .FirstOrDefaultAsync(p => p.Id == request.PedidoVendaId.Value && p.EmpresaId == empresaId, cancellationToken)
-                ?? throw new KeyNotFoundException($"Pedido de Venda #{request.PedidoVendaId} não encontrado.");
 
             clienteId = pedido.ClienteId;
             cpfCnpj = pedido.Cliente?.CpfCnpj ?? cpfCnpj;
@@ -146,6 +178,49 @@ public class EmitirNotaFiscalCommandHandler : IRequestHandler<EmitirNotaFiscalCo
                 });
             }
         }
+        else if (vendaPdv != null)
+        {
+
+            clienteId = vendaPdv.ClienteId;
+            cpfCnpj = vendaPdv.Cliente?.CpfCnpj ?? vendaPdv.ConsumidorCpf ?? cpfCnpj;
+            razaoSocial = vendaPdv.Cliente?.Nome ?? vendaPdv.ConsumidorNome ?? razaoSocial;
+            ie = vendaPdv.Cliente?.InscricaoEstadual ?? ie;
+            email = vendaPdv.Cliente?.Email ?? email;
+            telefone = vendaPdv.Cliente?.Telefone ?? telefone;
+
+            var enderecoCliente = vendaPdv.Cliente?.Enderecos.FirstOrDefault(e => e.Principal)
+                               ?? vendaPdv.Cliente?.Enderecos.FirstOrDefault();
+            if (enderecoCliente != null)
+            {
+                logradouro = enderecoCliente.Logradouro;
+                numero = enderecoCliente.Numero ?? numero;
+                bairro = enderecoCliente.Bairro ?? bairro;
+                municipio = enderecoCliente.Cidade;
+                ufDestino = !string.IsNullOrWhiteSpace(enderecoCliente.Uf) ? enderecoCliente.Uf : ufDestino;
+                cep = enderecoCliente.Cep;
+                cMun = enderecoCliente.CodigoIbge?.ToString() ?? cMun;
+            }
+
+            foreach (var itemPdv in vendaPdv.Itens)
+            {
+                itensCalculo.Add(new CalculoItemInputDto
+                {
+                    ProdutoId = itemPdv.ProdutoId,
+                    Codigo = itemPdv.Produto?.Codigo ?? itemPdv.CodigoProduto,
+                    Descricao = itemPdv.Produto?.Nome ?? itemPdv.NomeProduto,
+                    Ncm = itemPdv.Produto?.Ncm ?? "00000000",
+                    Cfop = itemPdv.Produto?.Cfop ?? (ufDestino == empresa.Uf ? "5102" : "6102"),
+                    UnidadeMedida = "UN",
+                    Quantidade = itemPdv.Quantidade,
+                    ValorUnitario = itemPdv.ValorUnitario,
+                    Desconto = itemPdv.ValorDesconto,
+                    Frete = 0,
+                    Seguro = 0,
+                    OutrasDespesas = 0,
+                    OrigemMercadoria = 0
+                });
+            }
+        }
         else if (request.Itens.Any())
         {
             itensCalculo.AddRange(request.Itens);
@@ -178,9 +253,17 @@ public class EmitirNotaFiscalCommandHandler : IRequestHandler<EmitirNotaFiscalCo
             ? (regime?.SerieNFePadrao ?? 1)
             : (regime?.SerieNFCePadrao ?? 1);
 
-        int proximoNumero = (request.Modelo == ModeloDocumentoFiscal.NFe
+        int ultimoRegime = request.Modelo == ModeloDocumentoFiscal.NFe
             ? (regime?.UltimoNumeroNFe ?? 0)
-            : (regime?.UltimoNumeroNFCe ?? 0)) + 1;
+            : (regime?.UltimoNumeroNFCe ?? 0);
+
+        int maxBanco = await _context.NotasFiscais
+            .IgnoreQueryFilters()
+            .Where(n => n.EmpresaId == empresaId && n.Modelo == request.Modelo && n.Serie == serie)
+            .Select(n => (int?)n.Numero)
+            .MaxAsync(cancellationToken) ?? 0;
+
+        int proximoNumero = Math.Max(ultimoRegime, maxBanco) + 1;
 
         var notaFiscal = new NotaFiscal
         {
@@ -193,6 +276,7 @@ public class EmitirNotaFiscalCommandHandler : IRequestHandler<EmitirNotaFiscalCo
             TipoEmissao = TipoEmissaoFiscal.Normal,
             Ambiente = regime?.Ambiente ?? AmbienteFiscal.Homologacao,
             Status = StatusNotaFiscal.Rascunho,
+            ChaveAcesso = $"TMP-{Guid.NewGuid():N}",
             DataEmissao = DateTime.UtcNow,
             DataSaidaEntrada = DateTime.UtcNow,
 
@@ -215,6 +299,7 @@ public class EmitirNotaFiscalCommandHandler : IRequestHandler<EmitirNotaFiscalCo
             PedidoVendaId = request.PedidoVendaId,
             FaturamentoId = faturamentoId,
             EntradaMercadoriaId = request.EntradaMercadoriaId,
+            VendaPdvId = request.VendaPdvId,
 
             // Totais
             ValorProdutos = resultadoCalculo.ValorProdutos,

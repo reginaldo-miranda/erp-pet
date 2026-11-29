@@ -3935,6 +3935,9 @@ namespace ERP.Infrastructure.Migrations
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
 
+                    b.Property<int?>("VendaPdvId")
+                        .HasColumnType("integer");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ClienteId");
@@ -3946,6 +3949,8 @@ namespace ERP.Infrastructure.Migrations
                     b.HasIndex("FornecedorId");
 
                     b.HasIndex("PedidoVendaId");
+
+                    b.HasIndex("VendaPdvId");
 
                     b.HasIndex("EmpresaId", "ChaveAcesso")
                         .IsUnique();
@@ -4198,6 +4203,9 @@ namespace ERP.Infrastructure.Migrations
                     b.Property<bool>("Ativo")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("AutoContingency")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("CodigoCsc")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
@@ -4223,6 +4231,9 @@ namespace ERP.Infrastructure.Migrations
                         .HasColumnType("character varying(1000)");
 
                     b.Property<bool>("PermiteCreditoIcms")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("ReformaAtiva")
                         .HasColumnType("boolean");
 
                     b.Property<int>("Regime")

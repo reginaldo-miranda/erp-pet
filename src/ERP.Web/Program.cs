@@ -1,3 +1,4 @@
+using System.Globalization;
 using ERP.Application;
 using ERP.Infrastructure;
 using ERP.Infrastructure.Data;
@@ -34,7 +35,18 @@ builder.Services.AddCascadingAuthenticationState();
 builder.Services.AddScoped<AuthenticationStateProvider, ERP.Web.Services.CustomAuthStateProvider>();
 builder.Services.AddScoped<ERP.Web.Services.CustomAuthStateProvider>(sp => (ERP.Web.Services.CustomAuthStateProvider)sp.GetRequiredService<AuthenticationStateProvider>());
 
+var ptBrCulture = new CultureInfo("pt-BR");
+CultureInfo.DefaultThreadCurrentCulture = ptBrCulture;
+CultureInfo.DefaultThreadCurrentUICulture = ptBrCulture;
+
 var app = builder.Build();
+
+app.UseRequestLocalization(new RequestLocalizationOptions
+{
+    DefaultRequestCulture = new Microsoft.AspNetCore.Localization.RequestCulture(ptBrCulture),
+    SupportedCultures = new[] { ptBrCulture },
+    SupportedUICultures = new[] { ptBrCulture }
+});
 
 // Seed automático do Banco de Dados no Startup
 using (var scope = app.Services.CreateScope())

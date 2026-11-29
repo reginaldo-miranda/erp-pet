@@ -30,11 +30,13 @@ services:
       - ASPNETCORE_URLS=http://0.0.0.0:5000
       - DOTNET_USE_POLLING_FILE_WATCHER=1
       - ConnectionStrings__DefaultConnection=Host=erp-db;Port=5432;Database=erp_pet_db;Username=erp_user;Password=erp_P@ssw0rd_2026
+      - ApiNfe__BaseUrl=http://host.docker.internal:3333
     ports:
       - "5220:5000"
     volumes:
       - .:/app
       - erp_pet_nuget_cache:/root/.nuget/packages
+      - ~/Documents/XmlsNfce:/app/xmls
     depends_on:
       erp-db:
         condition: service_healthy

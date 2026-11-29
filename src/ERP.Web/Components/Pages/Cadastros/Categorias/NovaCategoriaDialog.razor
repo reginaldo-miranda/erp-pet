@@ -1,0 +1,73 @@
+@using ERP.Application.Cadastros.Categorias.Commands
+@using ERP.Application.Cadastros.Categorias.DTOs
+@using ERP.Application.Common.Interfaces
+@using ERP.Domain.Core.Enums
+@using ERP.Web.Services
+@using MediatR
+@inject IMediator Mediator
+@inject ISnackbar Snackbar
+@inject ICurrentEmpresaService CurrentEmpresaService
+@inject CustomAuthStateProvider AuthState
+
+<MudDialog>
+    <TitleContent>
+        <MudText Typo="Typo.h6">
+            <MudIcon Icon="@Icons.Material.Filled.Category" Class="mr-2" Color="Color.Primary" />
+            Nova Categoria de Produto
+        </MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudTextField @bind-Value="_nome" Label="Nome da Categoria *" Required="true" MaxLength="100"
+                      Variant="Variant.Outlined" Immediate="true" AutoFocus="true" />
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => MudDialog.Cancel())" Disabled="_salvando">Cancelar</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="Salvar" Disabled="_salvando">
+            @(_salvando ? "Salvando..." : "Salvar")
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = default!;
+
+    private string _nome = string.Empty;
+    private bool _salvando;
+
+    private async Task Salvar()
+    {
+        if (string.IsNullOrWhiteSpace(_nome))
+        {
+            Snackbar.Add("Informe o nome da categoria.", Severity.Warning);
+            return;
+        }
+
+        _salvando = true;
+        try
+        {
+            if (!CurrentEmpresaService.EmpresaId.HasValue && AuthState.EmpresaAtivaId.HasValue)
+            {
+                CurrentEmpresaService.SetEmpresaId(AuthState.EmpresaAtivaId.Value);
+            }
+
+            var res = await Mediator.Send(new CreateCategoriaCommand(_nome.Trim(), TipoCategoria.Produto));
+            if (res.Sucesso && res.Dados != null)
+            {
+                Snackbar.Add("Categoria cadastrada!", Severity.Success);
+                MudDialog.Close(DialogResult.Ok(res.Dados));
+            }
+            else
+            {
+                Snackbar.Add(string.Join(", ", res.Erros), Severity.Error);
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Erro ao criar categoria: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _salvando = false;
+        }
+    }
+}

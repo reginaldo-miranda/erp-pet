@@ -101,6 +101,7 @@ public class NotaFiscalConfiguration : IEntityTypeConfiguration<NotaFiscal>
         builder.HasIndex(n => n.PedidoVendaId);
         builder.HasIndex(n => n.FaturamentoId);
         builder.HasIndex(n => n.EntradaMercadoriaId);
+        builder.HasIndex(n => n.VendaPdvId);
     }
 }
 

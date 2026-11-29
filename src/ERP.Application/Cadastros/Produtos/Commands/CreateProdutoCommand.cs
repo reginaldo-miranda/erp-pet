@@ -33,6 +33,16 @@ public class CreateProdutoCommandHandler : IRequestHandler<CreateProdutoCommand,
         if (await _context.Produtos.AnyAsync(p => p.Codigo == request.Codigo, cancellationToken))
             return Result<ProdutoDto>.Falha($"Já existe um produto com o código '{request.Codigo}'.");
 
+        int empresaId = _empresaService.EmpresaId
+            ?? await _context.Empresas.AsNoTracking()
+                .Where(e => e.Ativo)
+                .OrderBy(e => e.Id)
+                .Select(e => e.Id)
+                .FirstOrDefaultAsync(cancellationToken);
+
+        if (empresaId <= 0)
+            return Result<ProdutoDto>.Falha("Empresa ativa não identificada.");
+
         var produto = new Produto
         {
             Codigo = request.Codigo, Nome = request.Nome, Descricao = request.Descricao,
@@ -41,7 +51,7 @@ public class CreateProdutoCommandHandler : IRequestHandler<CreateProdutoCommand,
             ControlaLote = request.ControlaLote, ControlaSerie = request.ControlaSerie,
             Ncm = request.Ncm, Cest = request.Cest, Cfop = request.Cfop, CodigoBarras = request.CodigoBarras,
             ImagemUrl = request.ImagemUrl,
-            EmpresaId = _empresaService.EmpresaId!.Value
+            EmpresaId = empresaId
         };
         _context.Produtos.Add(produto);
         await _context.SaveChangesAsync(cancellationToken);

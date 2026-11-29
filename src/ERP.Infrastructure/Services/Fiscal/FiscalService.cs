@@ -658,5 +658,82 @@ public class FiscalService : IFiscalService
         };
     }
 
+    public Task<byte[]?> BaixarDanfePdfAsync(
+        string chaveAcesso,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult<byte[]?>(null);
+
+    public async Task<InutilizacaoFiscalResultDto> InutilizarNumeracaoAsync(
+        int empresaId,
+        ModeloDocumentoFiscal modelo,
+        int serie,
+        int numeroInicial,
+        int numeroFinal,
+        string justificativa,
+        CancellationToken cancellationToken = default)
+    {
+        if (numeroInicial <= 0 || numeroFinal < numeroInicial)
+        {
+            return new InutilizacaoFiscalResultDto { Sucesso = false, Mensagem = "Faixa de numeração inválida." };
+        }
+
+        if (string.IsNullOrWhiteSpace(justificativa) || justificativa.Trim().Length < 15)
+        {
+            return new InutilizacaoFiscalResultDto { Sucesso = false, Mensagem = "Justificativa deve ter no mínimo 15 caracteres." };
+        }
+
+        var notasLocais = await _context.NotasFiscais
+            .IgnoreQueryFilters()
+            .Where(n => n.EmpresaId == empresaId
+                        && n.Modelo == modelo
+                        && n.Serie == serie
+                        && n.Numero >= numeroInicial
+                        && n.Numero <= numeroFinal
+                        && (n.Status == StatusNotaFiscal.Rascunho || n.Status == StatusNotaFiscal.Rejeitada))
+            .ToListAsync(cancellationToken);
+
+        foreach (var nf in notasLocais)
+        {
+            nf.Status = StatusNotaFiscal.Inutilizada;
+            nf.CodigoStatusSefaz = 102;
+            nf.MotivoStatusSefaz = $"Inutilizado (Simulação): {justificativa.Trim()}";
+        }
+
+        await _context.SaveChangesAsync(cancellationToken);
+
+        return new InutilizacaoFiscalResultDto
+        {
+            Sucesso = true,
+            Mensagem = "Inutilização homologada em modo simulação.",
+            Protocolo = $"135{DateTime.UtcNow:yyMMddHHmmss}",
+            CodigoStatus = 102,
+            MotivoStatus = "Inutilizacao de numero homologado",
+            NotasLocaisAtualizadas = notasLocais.Count
+        };
+    }
+
+    public async Task<RetentativaContingenciaResultDto> RetentarContingenciaAsync(
+        NotaFiscal notaFiscal,
+        CancellationToken cancellationToken = default)
+    {
+        notaFiscal.Status = StatusNotaFiscal.Autorizada;
+        notaFiscal.DataAutorizacao = DateTime.UtcNow;
+        notaFiscal.CodigoStatusSefaz = 100;
+        notaFiscal.MotivoStatusSefaz = "Autorizado o uso da NF-e (Simulação Contingência)";
+        notaFiscal.ProtocoloAutorizacao ??= $"135{DateTime.UtcNow:yyMMddHHmmss}";
+        await _context.SaveChangesAsync(cancellationToken);
+
+        return new RetentativaContingenciaResultDto
+        {
+            Sucesso = true,
+            Autorizada = true,
+            NotaFiscalId = notaFiscal.Id,
+            Protocolo = notaFiscal.ProtocoloAutorizacao,
+            CodigoStatus = 100,
+            MotivoStatus = notaFiscal.MotivoStatusSefaz,
+            Mensagem = "Nota autorizada em modo simulação."
+        };
+    }
+
     #endregion
 }

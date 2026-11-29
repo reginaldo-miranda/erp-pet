@@ -1,5 +1,6 @@
 @page "/cadastros/produtos/novo"
 @page "/cadastros/produtos/{Id:int}"
+@using ERP.Application.Cadastros.Categorias.Commands
 @using ERP.Application.Cadastros.Categorias.DTOs
 @using ERP.Application.Cadastros.Categorias.Queries
 @using ERP.Application.Cadastros.Produtos.Commands
@@ -9,6 +10,7 @@
 @using ERP.Application.Cadastros.UnidadesMedida.Queries
 @using ERP.Application.Common.Interfaces
 @using ERP.Domain.Core.Enums
+@using ERP.Web.Services
 @using MediatR
 @using Microsoft.AspNetCore.Components.Forms
 @inject IMediator Mediator
@@ -17,6 +19,9 @@
 @inject IWebHostEnvironment Env
 @inject ICurrentEmpresaService EmpresaService
 @inject IWebImageSearchService WebImageSearchService
+@inject IProdutoLookupService ProdutoLookupService
+@inject IDialogService DialogService
+@inject CustomAuthStateProvider AuthState
 
 <PageTitle>@(Id.HasValue ? "Editar Produto" : "Novo Produto")</PageTitle>
 
@@ -39,8 +44,12 @@ else
             <MudItem xs="12" md="6">
                 <MudTextField @bind-Value="_nome" Label="Nome do Produto" Required="true" MaxLength="200" />
             </MudItem>
-            <MudItem xs="12" md="3">
+            <MudItem xs="12" md="3" Class="d-flex align-center">
                 <MudTextField @bind-Value="_codigoBarras" Label="Código de Barras / EAN" MaxLength="50" />
+                <MudTooltip Text="Buscar dados do produto pelo EAN na internet">
+                    <MudIconButton Icon="@Icons.Material.Filled.QrCodeScanner" Color="Color.Primary"
+                                   OnClick="BuscarPorEan" Disabled="_buscandoEan" Class="ml-1" />
+                </MudTooltip>
             </MudItem>
             <MudItem xs="12">
                 <MudTextField @bind-Value="_descricao" Label="Descrição detalhada" Lines="2" MaxLength="500" />
@@ -114,14 +123,18 @@ else
                 </MudPaper>
             </MudItem>
 
-            <MudItem xs="12" md="6">
-                <MudSelect T="int?" @bind-Value="_categoriaId" Label="Categoria">
+            <MudItem xs="12" md="6" Class="d-flex align-center">
+                <MudSelect T="int?" @bind-Value="_categoriaId" Label="Categoria" Class="flex-grow-1">
                     <MudSelectItem T="int?" Value="null">Nenhuma</MudSelectItem>
                     @foreach (var c in _categorias)
                     {
                         <MudSelectItem T="int?" Value="@((int?)c.Id)">@c.Nome</MudSelectItem>
                     }
                 </MudSelect>
+                <MudTooltip Text="Cadastrar nova categoria">
+                    <MudIconButton Icon="@Icons.Material.Filled.AddCircleOutline" Color="Color.Primary"
+                                   OnClick="AbrirNovaCategoria" Class="ml-1" />
+                </MudTooltip>
             </MudItem>
             <MudItem xs="12" md="6">
                 <MudSelect T="int?" @bind-Value="_unidadeMedidaId" Label="Unidade de Medida">
@@ -162,7 +175,30 @@ else
             </MudItem>
 
             <MudItem xs="12" md="4">
-                <MudTextField @bind-Value="_ncm" Label="NCM" MaxLength="10" />
+                <div class="d-flex align-center">
+                    <MudTextField @bind-Value="_ncm" Label="NCM" MaxLength="10" />
+                    <MudTooltip Text="Pesquisar NCM na internet pelo nome do produto">
+                        <MudIconButton Icon="@Icons.Material.Filled.Search" Color="Color.Primary"
+                                       OnClick="BuscarNcmPorNome" Disabled="_buscandoNcm" Class="ml-1" />
+                    </MudTooltip>
+                </div>
+                @if (_ncmsSugeridos.Count > 0)
+                {
+                    <MudPaper Outlined="true" Class="pa-2 mt-2" Style="max-height: 220px; overflow-y: auto;">
+                        <div class="d-flex justify-space-between align-center mb-1">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Selecione o NCM:</MudText>
+                            <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="@(() => _ncmsSugeridos.Clear())" />
+                        </div>
+                        @foreach (var item in _ncmsSugeridos)
+                        {
+                            <MudButton Variant="Variant.Text" Size="Size.Small" FullWidth="true"
+                                       Style="justify-content: flex-start; text-align: left; text-transform: none;"
+                                       OnClick="@(() => SelecionarNcm(item))">
+                                <b>@item.Codigo</b>&nbsp;— @item.Descricao <MudText Typo="Typo.caption" Color="Color.Secondary" Class="ml-1">(@item.Fonte)</MudText>
+                            </MudButton>
+                        }
+                    </MudPaper>
+                }
             </MudItem>
             <MudItem xs="12" md="4">
                 <MudTextField @bind-Value="_cest" Label="CEST" MaxLength="10" />
@@ -173,10 +209,31 @@ else
         </MudGrid>
 
         <div class="d-flex justify-end gap-3 mt-4">
-            <MudButton Variant="Variant.Outlined" OnClick="@(() => Nav.NavigateTo("/cadastros/produtos"))">Cancelar</MudButton>
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="Salvar">Salvar</MudButton>
+            <MudButton Variant="Variant.Outlined" OnClick="@(() => Nav.NavigateTo("/cadastros/produtos"))" Disabled="_salvando">Cancelar</MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="Salvar" Disabled="_salvando">
+                @(_salvando ? "Salvando..." : "Salvar")
+            </MudButton>
         </div>
     </MudPaper>
+
+    <MudDialog @bind-Visible="_dialogCategoriaAberto" Options="@(new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true })">
+        <TitleContent>
+            <MudText Typo="Typo.h6">
+                <MudIcon Icon="@Icons.Material.Filled.Category" Class="mr-2" Color="Color.Primary" />
+                Nova Categoria de Produto
+            </MudText>
+        </TitleContent>
+        <DialogContent>
+            <MudTextField @bind-Value="_novaCategoriaNome" Label="Nome da Categoria *" Required="true" MaxLength="100"
+                          Variant="Variant.Outlined" Immediate="true" />
+        </DialogContent>
+        <DialogActions>
+            <MudButton OnClick="@(() => _dialogCategoriaAberto = false)" Disabled="_salvandoCategoria">Cancelar</MudButton>
+            <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="SalvarNovaCategoria" Disabled="_salvandoCategoria">
+                @(_salvandoCategoria ? "Salvando..." : "Salvar")
+            </MudButton>
+        </DialogActions>
+    </MudDialog>
 }
 
 @code {
@@ -198,9 +255,16 @@ else
     private string _cest = string.Empty;
     private string _cfop = string.Empty;
     private string? _imagemUrl;
+    private bool _salvando = false;
     private bool _buscandoFotos = false;
     private bool _baixandoFoto = false;
+    private bool _buscandoEan = false;
+    private bool _buscandoNcm = false;
+    private bool _dialogCategoriaAberto = false;
+    private bool _salvandoCategoria = false;
+    private string _novaCategoriaNome = string.Empty;
     private List<WebImageResult> _fotosWeb = new();
+    private List<NcmBuscaDto> _ncmsSugeridos = new();
     private bool _ativo = true;
 
     private List<CategoriaDto> _categorias = new();
@@ -337,25 +401,198 @@ else
         }
     }
 
+    private async Task BuscarPorEan()
+    {
+        if (string.IsNullOrWhiteSpace(_codigoBarras))
+        {
+            Snackbar.Add("Digite o código de barras / EAN primeiro.", Severity.Warning);
+            return;
+        }
+
+        _buscandoEan = true;
+        try
+        {
+            var prod = await ProdutoLookupService.BuscarProdutoPorEanAsync(_codigoBarras);
+            if (prod == null)
+            {
+                Snackbar.Add("Produto não encontrado nas bases online para este EAN.", Severity.Info);
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(_nome)) _nome = prod.Nome;
+            if (string.IsNullOrWhiteSpace(_descricao) && !string.IsNullOrWhiteSpace(prod.Descricao))
+                _descricao = prod.Descricao;
+            if (string.IsNullOrWhiteSpace(_ncm) && !string.IsNullOrWhiteSpace(prod.Ncm))
+                _ncm = prod.Ncm;
+            if (string.IsNullOrWhiteSpace(_cest) && !string.IsNullOrWhiteSpace(prod.Cest))
+                _cest = prod.Cest;
+
+            if (string.IsNullOrWhiteSpace(_imagemUrl) && !string.IsNullOrWhiteSpace(prod.ImagemUrl))
+            {
+                var downloaded = await WebImageSearchService.BaixarImagemAsync(prod.ImagemUrl);
+                if (downloaded != null)
+                {
+                    int empresaId = EmpresaService.EmpresaId ?? 1;
+                    var pasta = Path.Combine(Env.WebRootPath, "uploads", "produtos", empresaId.ToString());
+                    Directory.CreateDirectory(pasta);
+                    var nomeArquivo = $"{Guid.NewGuid():N}{downloaded.Value.Extensao}";
+                    await File.WriteAllBytesAsync(Path.Combine(pasta, nomeArquivo), downloaded.Value.Bytes);
+                    _imagemUrl = $"/uploads/produtos/{empresaId}/{nomeArquivo}";
+                }
+            }
+
+            Snackbar.Add($"Dados preenchidos via {prod.Fonte}!", Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Erro ao consultar EAN: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _buscandoEan = false;
+        }
+    }
+
+    private async Task BuscarNcmPorNome()
+    {
+        var termo = !string.IsNullOrWhiteSpace(_nome) ? _nome : _ncm;
+        if (string.IsNullOrWhiteSpace(termo))
+        {
+            Snackbar.Add("Informe o nome do produto ou parte do NCM para pesquisar.", Severity.Warning);
+            return;
+        }
+
+        _buscandoNcm = true;
+        try
+        {
+            _ncmsSugeridos = await ProdutoLookupService.BuscarNcmPorNomeAsync(termo);
+            if (_ncmsSugeridos.Count == 0)
+            {
+                Snackbar.Add("Nenhum NCM encontrado. Tente usar uma palavra-chave mais curta (ex: 'ração', 'shampoo').", Severity.Info);
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Erro ao buscar NCM: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _buscandoNcm = false;
+        }
+    }
+
+    private void SelecionarNcm(NcmBuscaDto item)
+    {
+        _ncm = item.Codigo;
+        _ncmsSugeridos.Clear();
+    }
+
+    private void AbrirNovaCategoria()
+    {
+        _novaCategoriaNome = string.Empty;
+        _dialogCategoriaAberto = true;
+    }
+
+    private async Task SalvarNovaCategoria()
+    {
+        if (string.IsNullOrWhiteSpace(_novaCategoriaNome))
+        {
+            Snackbar.Add("Informe o nome da categoria.", Severity.Warning);
+            return;
+        }
+
+        _salvandoCategoria = true;
+        try
+        {
+            var res = await Mediator.Send(new CreateCategoriaCommand(_novaCategoriaNome.Trim(), TipoCategoria.Produto));
+            if (res.Sucesso && res.Dados != null)
+            {
+                _categorias = await Mediator.Send(new GetCategoriasQuery(TipoCategoria.Produto));
+                _categoriaId = res.Dados.Id;
+                _dialogCategoriaAberto = false;
+                Snackbar.Add("Categoria cadastrada!", Severity.Success);
+            }
+            else
+            {
+                Snackbar.Add(string.Join(", ", res.Erros), Severity.Error);
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Erro ao criar categoria: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _salvandoCategoria = false;
+        }
+    }
+
     private async Task Salvar()
     {
-        if (Id.HasValue)
+        var faltando = new List<string>();
+        if (string.IsNullOrWhiteSpace(_codigo)) faltando.Add("Código");
+        if (string.IsNullOrWhiteSpace(_nome)) faltando.Add("Nome do Produto");
+        if (_precoVenda < 0) faltando.Add("Preço de Venda inválido");
+
+        if (faltando.Count > 0)
         {
-            var result = await Mediator.Send(new UpdateProdutoCommand(
-                Id.Value, _codigo, _nome, _descricao, _categoriaId, _unidadeMedidaId,
-                _precoVenda, _precoCusto, _estoqueMinimo, _controlaLote, _controlaSerie,
-                _ncm, _cest, _cfop, _codigoBarras, _ativo, _imagemUrl));
-            if (result.Sucesso) { Snackbar.Add("Produto atualizado.", Severity.Success); Nav.NavigateTo("/cadastros/produtos"); }
-            else Snackbar.Add(string.Join(", ", result.Erros), Severity.Error);
+            Snackbar.Add($"Preencha os campos obrigatórios: {string.Join(", ", faltando)}.", Severity.Warning);
+            return;
         }
-        else
+
+        _salvando = true;
+        try
         {
-            var result = await Mediator.Send(new CreateProdutoCommand(
-                _codigo, _nome, _descricao, _categoriaId, _unidadeMedidaId,
-                _precoVenda, _precoCusto, _estoqueMinimo, _controlaLote, _controlaSerie,
-                _ncm, _cest, _cfop, _codigoBarras, _imagemUrl));
-            if (result.Sucesso) { Snackbar.Add("Produto cadastrado.", Severity.Success); Nav.NavigateTo("/cadastros/produtos"); }
-            else Snackbar.Add(string.Join(", ", result.Erros), Severity.Error);
+            if (!EmpresaService.EmpresaId.HasValue && AuthState.EmpresaAtivaId.HasValue)
+            {
+                EmpresaService.SetEmpresaId(AuthState.EmpresaAtivaId.Value);
+            }
+
+            if (Id.HasValue)
+            {
+                var result = await Mediator.Send(new UpdateProdutoCommand(
+                    Id.Value, _codigo.Trim(), _nome.Trim(), _descricao, _categoriaId, _unidadeMedidaId,
+                    _precoVenda, _precoCusto, _estoqueMinimo, _controlaLote, _controlaSerie,
+                    _ncm, _cest, _cfop, _codigoBarras, _ativo, _imagemUrl));
+                if (result.Sucesso)
+                {
+                    Snackbar.Add("Produto atualizado com sucesso!", Severity.Success);
+                    Nav.NavigateTo("/cadastros/produtos");
+                }
+                else
+                {
+                    Snackbar.Add(string.Join(", ", result.Erros), Severity.Error);
+                }
+            }
+            else
+            {
+                var result = await Mediator.Send(new CreateProdutoCommand(
+                    _codigo.Trim(), _nome.Trim(), _descricao, _categoriaId, _unidadeMedidaId,
+                    _precoVenda, _precoCusto, _estoqueMinimo, _controlaLote, _controlaSerie,
+                    _ncm, _cest, _cfop, _codigoBarras, _imagemUrl));
+                if (result.Sucesso)
+                {
+                    Snackbar.Add("Produto cadastrado com sucesso!", Severity.Success);
+                    Nav.NavigateTo("/cadastros/produtos");
+                }
+                else
+                {
+                    Snackbar.Add(string.Join(", ", result.Erros), Severity.Error);
+                }
+            }
+        }
+        catch (FluentValidation.ValidationException vex)
+        {
+            var erros = vex.Errors.Select(e => e.ErrorMessage).Distinct();
+            Snackbar.Add($"Validação: {string.Join(" | ", erros)}", Severity.Warning);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Erro ao gravar produto: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _salvando = false;
         }
     }
 }

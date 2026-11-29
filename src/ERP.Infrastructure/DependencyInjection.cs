@@ -85,15 +85,59 @@ public static class DependencyInjection
         // Módulo Fiscal e Compras (XML)
         services.AddScoped<ICalculoTributarioService, CalculoTributarioService>();
         services.AddScoped<ICertificadoDigitalService, CertificadoDigitalService>();
-        services.AddScoped<IFiscalService, FiscalService>();
+        services.AddScoped<FiscalService>();
+
+        var apiNfeOptions = new ApiNfeOptions();
+        configuration.GetSection(ApiNfeOptions.SectionName).Bind(apiNfeOptions);
+        services.Configure<ApiNfeOptions>(configuration.GetSection(ApiNfeOptions.SectionName));
+
+        if (apiNfeOptions.Enabled)
+        {
+            services.AddHttpClient<IFiscalService, ApiNfeFiscalService>(client =>
+            {
+                client.BaseAddress = new Uri(apiNfeOptions.BaseUrl.TrimEnd('/'));
+                client.Timeout = TimeSpan.FromSeconds(apiNfeOptions.TimeoutSeconds > 0 ? apiNfeOptions.TimeoutSeconds : 30);
+                if (!string.IsNullOrWhiteSpace(apiNfeOptions.ApiKey))
+                {
+                    client.DefaultRequestHeaders.Add("X-API-Key", apiNfeOptions.ApiKey);
+                }
+                client.DefaultRequestHeaders.Add("X-Sistema-Origem", "erp-pet");
+            });
+            services.AddHostedService<ContingenciaNfeWorker>();
+        }
+        else
+        {
+            services.AddScoped<IFiscalService, FiscalService>();
+        }
+
+        services.AddHttpClient<IApiNfeSyncService, ApiNfeSyncService>(client =>
+        {
+            var baseUrl = string.IsNullOrWhiteSpace(apiNfeOptions.BaseUrl) ? "http://localhost:3333" : apiNfeOptions.BaseUrl.TrimEnd('/');
+            client.BaseAddress = new Uri(baseUrl);
+            client.Timeout = TimeSpan.FromSeconds(apiNfeOptions.TimeoutSeconds > 0 ? apiNfeOptions.TimeoutSeconds : 30);
+            if (!string.IsNullOrWhiteSpace(apiNfeOptions.ApiKey))
+            {
+                client.DefaultRequestHeaders.Add("X-API-Key", apiNfeOptions.ApiKey);
+            }
+            client.DefaultRequestHeaders.Add("X-Sistema-Origem", "erp-pet");
+        });
+
         services.AddScoped<INfeXmlParserService, NfeXmlParserService>();
 
-        // Serviços externos — ViaCEP e Busca de Imagens Web
+        // Serviços externos — ViaCEP, Consulta CNPJ e Busca de Imagens Web
         services.AddHttpClient<ICepService, ViaCepService>(client =>
         {
             client.Timeout = TimeSpan.FromSeconds(10);
         });
+        services.AddHttpClient<ICnpjService, CnpjLookupService>(client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(10);
+        });
         services.AddHttpClient<IWebImageSearchService, WebImageSearchService>(client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(10);
+        });
+        services.AddHttpClient<IProdutoLookupService, ProdutoLookupService>(client =>
         {
             client.Timeout = TimeSpan.FromSeconds(10);
         });

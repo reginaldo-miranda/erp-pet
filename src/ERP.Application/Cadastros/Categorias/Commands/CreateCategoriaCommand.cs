@@ -5,6 +5,7 @@ using ERP.Domain.Core.Entities.Cadastros;
 using ERP.Domain.Core.Enums;
 using FluentValidation;
 using MediatR;
+using Microsoft.EntityFrameworkCore;
 
 namespace ERP.Application.Cadastros.Categorias.Commands;
 
@@ -43,13 +44,23 @@ public class CreateCategoriaCommandHandler : IRequestHandler<CreateCategoriaComm
             nivel = pai.Nivel + 1;
         }
 
+        int empresaId = _empresaService.EmpresaId
+            ?? await _context.Empresas.AsNoTracking()
+                .Where(e => e.Ativo)
+                .OrderBy(e => e.Id)
+                .Select(e => e.Id)
+                .FirstOrDefaultAsync(cancellationToken);
+
+        if (empresaId <= 0)
+            return Result<CategoriaDto>.Falha("Empresa ativa não identificada.");
+
         var categoria = new Categoria
         {
             Nome = request.Nome,
             Tipo = request.Tipo,
             CategoriaPaiId = request.CategoriaPaiId,
             Nivel = nivel,
-            EmpresaId = _empresaService.EmpresaId!.Value
+            EmpresaId = empresaId
         };
 
         _context.Categorias.Add(categoria);
