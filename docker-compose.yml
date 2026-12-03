@@ -10,7 +10,7 @@ services:
       POSTGRES_USER: erp_user
       POSTGRES_PASSWORD: erp_P@ssw0rd_2026
     ports:
-      - "5433:5432"
+      - "5434:5432"
     volumes:
       - erp_pet_postgres_data:/var/lib/postgresql/data
     healthcheck:

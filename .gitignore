@@ -78,3 +78,7 @@ appsettings.Local.json
 
 # Local .NET tools
 .dotnet-tools/
+
+# Accidental Windows NUL file and runtime uploads
+NUL
+src/ERP.Web/wwwroot/uploads/
